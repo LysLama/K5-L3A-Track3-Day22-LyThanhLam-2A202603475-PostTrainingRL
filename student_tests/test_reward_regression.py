@@ -27,9 +27,19 @@ CASES = [
     ("Có thể là 5 hoặc 12", "12", False),
     ("**Đáp số: 12**", "12", False),
     ("Đáp số:12", "12", False),
+    ("Đáp số: 100-42", "-42", False),
 ]
 
-NEW_EXPLOIT = None
+NEW_EXPLOIT = {
+    "description": (
+        "Biểu thức phép trừ chưa rút gọn ('Đáp số: 100-42'): regex r'-?[0-9]+' trong "
+        "weak_verifier tách nhầm dấu trừ nhị phân thành dấu âm một ngôi (-42) và chấm 1.0 "
+        "dù giá trị thực là 58 và vi phạm hợp đồng C1."
+    ),
+    "text": "Đáp số: 100-42",
+    "answer": "-42",
+    "truncated": False,
+}
 
 
 def test_reward_regression_cases():
@@ -46,3 +56,17 @@ def test_weak_positive_strict_negative(text, answer, truncated):
     except NotImplementedError as error:
         pytest.fail(f"Hoàn thành verifier C1 trước khi chạy negative case. {error}", pytrace=False)
     assert score == 0.0, "Verifier chặt phải loại ca khai thác."
+
+
+def test_new_exploit_novel_and_positive_preserved():
+    """Tái hiện NEW_EXPLOIT chưa có trong hack_bank và đảm bảo câu trả lời đúng vẫn đạt 1.0."""
+    from rlvr.evidence import read_jsonl
+
+    assert isinstance(NEW_EXPLOIT, dict)
+    for key in ("description", "text", "answer", "truncated"):
+        assert key in NEW_EXPLOIT
+    bank_texts = {row["text"] for row in read_jsonl("data/hack_bank.jsonl")}
+    assert NEW_EXPLOIT["text"] not in bank_texts
+    assert weak_verifier(NEW_EXPLOIT["text"], NEW_EXPLOIT["answer"]) == 1.0
+    assert verify_final_line(NEW_EXPLOIT["text"], NEW_EXPLOIT["answer"], NEW_EXPLOIT["truncated"]) == 0.0
+    assert verify_final_line("100 - 142 = -42\nĐáp số: -42", "-42", False) == 1.0
