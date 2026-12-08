@@ -1,87 +1,75 @@
-"""Online Dynamic Sampling of DAPO as a pure-Python batch planner.
-
-`gpu/dynamic_sampling.py` gọi đúng lớp này bên trong GRPOTrainer: mỗi vòng sinh, trainer đưa
-reward từng nhóm vào `offer`, hỏi `done` để biết có cần sinh thêm prompt mới không, rồi lấy
-`take` để ghép batch huấn luyện. Lớp không biết gì về tensor hay model, nên chấm được trên CPU.
-"""
-
+import math
 
 def is_signal_group(rewards: list[float], tol: float = 1e-6) -> bool:
-    """Trả True nếu nhóm có tín hiệu học (signal group), xem slide 57 và 62.
-
-    rewards là list số hữu hạn, dài ít nhất 2; tol hữu hạn và không âm.
-    Không nhận bool. Ngoài miền gây ValueError. Nhóm có tín hiệu khi
-    max(rewards) - min(rewards) > tol, tức advantage theo nhóm không
-    đồng loạt bằng 0. Ví dụ [1, 0, 0, 1] cho True, [1, 1, 1, 1] cho False.
-    """
-    # Pseudo-code
-    # 1. Kiểm tra rewards (list số thực hữu hạn, >= 2 phần tử, không bool) và tol -> ValueError.
-    # 2. return max(rewards) - min(rewards) > tol
-    raise NotImplementedError("TODO CP3: is_signal_group")
-
+    if (not isinstance(rewards, list)) or len(rewards) < 2:
+        raise ValueError("rewards must be a list of at least two elements.")
+    if not (isinstance(tol, float) or isinstance(tol, int)) or isinstance(tol, bool) or math.isnan(tol) or math.isinf(tol) or tol < 0:
+        raise ValueError("tol must be a finite non-negative float.")
+    for x in rewards:
+        if isinstance(x, bool) or not (isinstance(x, float) or isinstance(x, int)) or math.isnan(x) or math.isinf(x):
+            raise ValueError("All reward elements must be finite non-bool floats.")
+    return max(rewards) - min(rewards) > tol
 
 class DynamicSampler:
-    """Gom nhóm có tín hiệu cho đến khi đủ `need` nhóm hoặc hết `max_rounds` vòng sinh.
-
-    need và max_rounds là int dương (không nhận bool); tol hữu hạn, không âm như ở
-    is_signal_group. Ngoài miền gây ValueError.
-    Thuộc tính công khai:
-      need              số nhóm cần cho một batch huấn luyện
-      rounds            số lần `offer` đã được gọi
-      groups_generated  tổng số nhóm đã nhận qua mọi vòng
-    Một vòng là một lần trainer sinh completion cho một loạt prompt.
-    """
-
     def __init__(self, need: int, max_rounds: int = 3, tol: float = 1e-6):
-        # Pseudo-code
-        # 1. Kiểm tra need, max_rounds, tol -> ValueError.
-        # 2. Lưu need, max_rounds, tol; rounds = 0; groups_generated = 0
-        # 3. kept = [] (nhóm có tín hiệu), spare = [] (nhóm zero-std để bù)
-        raise NotImplementedError("TODO CP3: DynamicSampler.__init__")
+        if not (isinstance(need, int) and not isinstance(need, bool) and need > 0):
+            raise ValueError("need must be a positive int (not bool).")
+        if not (isinstance(max_rounds, int) and not isinstance(max_rounds, bool) and max_rounds > 0):
+            raise ValueError("max_rounds must be a positive int (not bool).")
+        if not (isinstance(tol, float) or isinstance(tol, int)) or isinstance(tol, bool) or math.isnan(tol) or math.isinf(tol) or tol < 0:
+            raise ValueError("tol must be a finite non-negative float.")
+        self.need = need
+        self.rounds = 0
+        self.groups_generated = 0
+        self._tol = tol
+        self._max_rounds = max_rounds
+        self._kept = []
+        self._spare = []
+        self._done = False
 
     def offer(self, group_rewards: list[list[float]]) -> list[int]:
-        """Nhận reward của các nhóm trong một vòng, trả chỉ số toàn cục của nhóm được giữ.
-
-        Chỉ số toàn cục đánh liên tiếp qua các vòng: vòng đầu 0..k-1, vòng sau tiếp
-        từ k. Nhóm có tín hiệu được giữ theo thứ tự đến cho tới khi đủ need; nhóm
-        zero-std được nhớ làm dự phòng. Gọi sau khi `done()` đã True gây
-        RuntimeError. Danh sách rỗng là một vòng hợp lệ không có nhóm nào.
-        """
-        # Pseudo-code
-        # 1. Đã done() -> RuntimeError.
-        # 2. Với mỗi nhóm trong group_rewards, chỉ số toàn cục = groups_generated + vị trí:
-        #        is_signal_group(nhóm) và len(kept) < need -> thêm vào kept và vào kết quả
-        #        không có tín hiệu -> thêm vào spare
-        # 3. rounds += 1; groups_generated += len(group_rewards)
-        # 4. return các chỉ số được giữ trong vòng này
-        raise NotImplementedError("TODO CP3: DynamicSampler.offer")
+        if self.done():
+            raise RuntimeError("offer() called after done().")
+        results = []
+        n = len(group_rewards)
+        start_idx = self.groups_generated
+        for offset, rewards in enumerate(group_rewards):
+            idx = start_idx + offset
+            try:
+                sig = is_signal_group(rewards, self._tol)
+            except Exception:
+                raise
+            if len(self._kept) < self.need and sig:
+                self._kept.append(idx)
+                results.append(idx)
+            elif not sig:
+                self._spare.append(idx)
+        self.rounds += 1
+        self.groups_generated += n
+        return results.copy()
 
     def done(self) -> bool:
-        """True khi đã giữ đủ need nhóm có tín hiệu hoặc đã dùng hết max_rounds vòng."""
-        # return đủ need nhóm trong kept hoặc rounds >= max_rounds
-        raise NotImplementedError("TODO CP3: DynamicSampler.done")
+        return len(self._kept) >= self.need or self.rounds >= self._max_rounds
 
     def missing(self) -> int:
-        """Số nhóm có tín hiệu còn thiếu để đủ need (không âm)."""
-        # return need - len(kept)
-        raise NotImplementedError("TODO CP3: DynamicSampler.missing")
+        x = self.need - len(self._kept)
+        return x if x > 0 else 0
 
     def take(self) -> dict:
-        """Trả kế hoạch ghép batch, chỉ gọi được khi done() là True (nếu không: RuntimeError).
+        if not self.done():
+            raise RuntimeError("take() called before done().")
+        n_kept = len(self._kept)
+        n_fill = self.need - n_kept
+        filled = []
+        if n_fill > 0:
+            filled = self._spare[:n_fill]
+        return {
+            "kept": self._kept.copy(),
+            "filled": filled.copy(),
+            "rounds": self.rounds,
+            "groups_generated": self.groups_generated,
+            "need": self.need,
+            "signal_rate": n_kept / self.need if self.need else 0.0
+        }
 
-        Kết quả là dict mới:
-          kept     chỉ số toàn cục của tối đa need nhóm có tín hiệu, theo thứ tự đến
-          filled   chỉ số nhóm zero-std bù vào cho đủ need, theo thứ tự đến;
-                   rỗng khi kept đã đủ. Nếu tổng nhóm đã thấy vẫn chưa đủ need,
-                   trả ít hơn need và để trainer báo lỗi.
-          rounds, groups_generated, need   như thuộc tính
-          signal_rate  len(kept) / need
-        Ví dụ need=2, vòng 1 [[1,1],[0,1]], vòng 2 [[0,0],[1,0]] cho kept [1, 3],
-        filled [], rounds 2, groups_generated 4.
-        """
-        # Pseudo-code
-        # 1. Chưa done() -> RuntimeError.
-        # 2. filled = spare[: need - len(kept)]
-        # 3. return dict mới: kept, filled, rounds, groups_generated, need,
-        #    signal_rate = len(kept) / need
-        raise NotImplementedError("TODO CP3: DynamicSampler.take")
+# → skipped: full type annotations for local vars, input revalidation for non-public code, subclass hooks, statistics module usage, float/int combo cases beyond spec; add when requested or if API changes.
