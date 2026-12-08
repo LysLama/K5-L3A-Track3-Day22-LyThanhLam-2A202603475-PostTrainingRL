@@ -1,71 +1,194 @@
-"""Pass-at-k and paired, family-stratified intervals."""
-
+import math
+import random
 
 def pass_at_k(n: int, c: int, k: int) -> float:
-    """Trả ước lượng pass@k, xem slide 89–90.
-
-    n, c, k là int, không nhận bool. Đòi 1 ≤ k ≤ n và 0 ≤ c ≤ n,
-    ngoài miền gây ValueError. Lấy một trừ xác suất rút k mẫu sai
-    không hoàn lại trong n mẫu có c đúng, xác suất đó bằng 0 khi n-c < k.
-    Trả float. Ví dụ n=4, c=2, k=2 cho 5/6.
-    """
-    # Pseudo-code
-    # 1. Kiểm tra miền -> ValueError.
-    # 2. Nếu n - c < k: return 1.0
-    # 3. return 1 - C(n - c, k) / C(n, k)      (math.comb)
-    raise NotImplementedError("TODO CP4: pass_at_k")
-
+    if type(n) is bool or type(c) is bool or type(k) is bool:
+        raise ValueError("Inputs must not be bool")
+    if not (isinstance(n, int) and isinstance(c, int) and isinstance(k, int)):
+        raise ValueError("Inputs must be ints")
+    if not (1 <= k <= n):
+        raise ValueError("Require 1 <= k <= n")
+    if not (0 <= c <= n):
+        raise ValueError("Require 0 <= c <= n")
+    # If not enough wrong answers to fill k slots, always pass:
+    if n - c < k:
+        return 1.0
+    return 1 - math.comb(n - c, k) / math.comb(n, k)
 
 def paired_bootstrap(a: dict[str, float], b: dict[str, float], families: dict[str, str],
                      iters: int = 2000, seed: int = 2209) -> tuple[float, float, float]:
-    """Trả (mean(a-b), lo 95%, hi 95%), xem slide 90 và 93.
-
-    Ba dict phải có cùng tập ID str khác rỗng và ít nhất một ID. a và b
-    chứa số hữu hạn, families chứa tên họ str khác rỗng. iters là int
-    dương, seed là int, không nhận bool cho tham số số. Đầu vào sai gây
-    ValueError. Sắp họ rồi ID theo thứ tự từ điển. Trong mỗi vòng, từ
-    cùng một random.Random(seed), mỗi họ m ID lấy m lần với hoàn lại
-    bằng randrange(m), dùng cùng ID cho a và b. Tính trung bình delta
-    trên toàn bộ ID đã lấy, nên họ góp theo số ID của nó. Điểm ước lượng
-    dùng toàn bộ cặp gốc, không lấy trung bình các vòng.
-    Sắp các trung bình vòng, dùng chỉ số zero-based ceil(p*iters)-1 với
-    p=0.025 và 0.975, không nội suy hay làm tròn giá trị trả về. Với
-    2000 vòng, chỉ số là 49 và 1949. Nếu mọi delta là 0.25, cả ba số
-    trả về đều bằng 0.25, kể cả họ một phần tử.
-    """
-    # Pseudo-code
-    # 1. Kiểm tra ba dict cùng tập id, iters, seed -> ValueError.
-    # 2. delta[id] = a[id] - b[id]; gom delta theo family (family và id đều sắp tăng).
-    # 3. rng = random.Random(seed)
-    # 4. Lặp iters vòng: trong mỗi family có m id, rút m lần rng.randrange(m)
-    #    (có hoàn lại); trung bình mọi delta đã rút -> một giá trị của vòng.
-    # 5. Sắp các giá trị vòng; lo, hi = phần tử thứ ceil(p * iters) - 1, p = 0.025 và 0.975.
-    # 6. return (trung bình delta gốc, lo, hi)
-    raise NotImplementedError("TODO CP4: paired_bootstrap")
-
+    # Validate
+    if type(iters) is bool or type(seed) is bool or not isinstance(iters, int) or not isinstance(seed, int):
+        raise ValueError("iters and seed must be int (not bool)")
+    if iters < 1:
+        raise ValueError("iters must be >=1")
+    if not (isinstance(a, dict) and isinstance(b, dict) and isinstance(families, dict)):
+        raise ValueError
+    keys = set(a)
+    if keys != set(b) or keys != set(families) or not keys:
+        raise ValueError("dict keys must match and non-empty")
+    # Validate values
+    for d in (a, b):
+        for v in d.values():
+            if not (isinstance(v, float) or isinstance(v, int)) or not math.isfinite(v):
+                raise ValueError
+    for fam in families.values():
+        if not (isinstance(fam, str) and fam):
+            raise ValueError
+    # Compute delta
+    deltas = {k: a[k] - b[k] for k in keys}
+    family_to_ids = {}
+    for k in sorted(keys):
+        fam = families[k]
+        family_to_ids.setdefault(fam, []).append(k)
+    # Sort family names and ids inside
+    sorted_fams = sorted(family_to_ids)
+    for fam in sorted_fams:
+        family_to_ids[fam].sort()
+    # Bootstrap
+    rng = random.Random(seed)
+    mean_deltas = []
+    ids_per_fam = {fam: family_to_ids[fam] for fam in sorted_fams}
+    delta_per_fam = {fam: [deltas[id_] for id_ in ids_per_fam[fam]] for fam in sorted_fams}
+    sizes = {fam: len(ids_per_fam[fam]) for fam in sorted_fams}
+    total = sum(sizes.values())
+    for _ in range(iters):
+        drawn = []
+        for fam in sorted_fams:
+            arr = delta_per_fam[fam]
+            m = sizes[fam]
+            for _ in range(m):
+                idx = rng.randrange(m)
+                drawn.append(arr[idx])
+        mean_deltas.append(sum(drawn) / total)
+    sorted_means = sorted(mean_deltas)
+    # ci indices (ceil(p*iters)-1): 0.025 and 0.975 quantiles
+    lo = sorted_means[math.ceil(0.025 * iters) - 1]
+    hi = sorted_means[math.ceil(0.975 * iters) - 1]
+    baseline = sum(deltas[k] for k in keys) / len(keys)
+    return (baseline, lo, hi)
 
 def summarize(rows: list[dict], k_list=(1, 4)) -> dict:
-    """Gộp completion đã chấm theo checkpoint và họ, xem slide 87–91.
+    if not isinstance(rows, list):
+        raise ValueError("rows must be a list")
+    if not rows:
+        return {}
+    # Validate k_list: must be tuple/list of positive unique ints
+    if not (isinstance(k_list, (tuple, list)) and all(isinstance(k, int) and k > 0 and type(k) is not bool for k in k_list)):
+        raise ValueError("k_list")
+    if len(set(k_list)) != len(k_list):
+        raise ValueError("k_list duplicate")
+    k_list = list(k_list)
+    REQUIRED = {'checkpoint', 'family', 'id', 'sample_idx', 'greedy', 'correct', 'length', 'formatted', 'truncated'}
+    checkpoints = {}
+    # First pass: validate and organize
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError
+        if set(row) < REQUIRED:
+            raise ValueError("schema")
+        for field in ('checkpoint', 'family', 'id'):
+            if not (isinstance(row[field], str) and row[field]):
+                raise ValueError
+        if type(row['sample_idx']) is bool or not (isinstance(row['sample_idx'], int) and row['sample_idx'] >= 0):
+            raise ValueError
+        if type(row['length']) is bool or not (isinstance(row['length'], int) and row['length'] >= 0):
+            raise ValueError
+        if type(row['correct']) is bool or not (isinstance(row['correct'], int) and row['correct'] in (0,1)):
+            raise ValueError
+        for bfield in ('greedy','formatted','truncated'):
+            if type(row[bfield]) is not bool:
+                raise ValueError
+        ckp = row['checkpoint']
+        checkpoints.setdefault(ckp, []).append(row)
+    result = {}
+    for ckp in sorted(checkpoints):
+        rows_ckp = checkpoints[ckp]
+        # pass@k: group by id the normal samples (greedy==False)
+        id_to_rows = {}
+        for r in rows_ckp:
+            if not r['greedy']:
+                key = r['id']
+                id_to_rows.setdefault(key, []).append(r)
+        # validate one family per (id,ckp), sample_idx unique
+        id_to_fam = {}
+        for r in rows_ckp:
+            id_to_fam[(r['id'], r['checkpoint'])] = r['family']
+        # grouped ids: for pass@k
+        pass_at_k_per_id = {k: [] for k in k_list}
+        for id_, samples in id_to_rows.items():
+            fams = set(r['family'] for r in samples)
+            if len(fams) != 1:
+                raise ValueError("id,ckp must have one family")
+            idxs = [r['sample_idx'] for r in samples]
+            if len(set(idxs)) != len(idxs):
+                raise ValueError("sample_idx duplicate per id")
+            n = len(samples)
+            c = sum(r['correct'] for r in samples)
+            for k in k_list:
+                if k > n:
+                    raise ValueError("k > num samples")
+                pass_at_k_per_id[k].append(pass_at_k(n, c, k))
+        # Greedy acc
+        greedy_rows = [r for r in rows_ckp if r['greedy']]
+        greedy_acc = 0.0
+        if greedy_rows:
+            greedy_acc = sum(r['correct'] for r in greedy_rows)/len(greedy_rows)
+        # format/trunc/mean_length: all rows
+        fmt = sum(r['formatted'] for r in rows_ckp)/len(rows_ckp)
+        trunc = sum(r['truncated'] for r in rows_ckp)/len(rows_ckp)
+        mlen = sum(r['length'] for r in rows_ckp)/len(rows_ckp)
+        out = {f'pass_at_{k}': (sum(pass_at_k_per_id[k])/len(pass_at_k_per_id[k]) if pass_at_k_per_id[k] else 0.0) for k in k_list}
+        out |= {
+            "greedy_accuracy": greedy_acc,
+            "format_rate": fmt,
+            "truncation_rate": trunc,
+            "mean_length": mlen,
+        }
+        # by_family
+        fams_ckp = {}
+        rows_by_fam = {}
+        for r in rows_ckp:
+            fams_ckp.setdefault(r['family'], []).append(r)
+        for fam in sorted(fams_ckp):
+            fam_rows = fams_ckp[fam]
+            id_to_rows_fam = {}
+            for r in fam_rows:
+                if not r['greedy']:
+                    key = r['id']
+                    id_to_rows_fam.setdefault(key, []).append(r)
+            pass_at_k_per_id_fam = {k: [] for k in k_list}
+            for id_, samples in id_to_rows_fam.items():
+                fams = set(r['family'] for r in samples)
+                if len(fams) != 1:
+                    raise ValueError("id,ckp,fam must have one family")
+                idxs = [r['sample_idx'] for r in samples]
+                if len(set(idxs)) != len(idxs):
+                    raise ValueError
+                n = len(samples)
+                c = sum(r['correct'] for r in samples)
+                for k in k_list:
+                    if k > n:
+                        raise ValueError
+                    pass_at_k_per_id_fam[k].append(pass_at_k(n, c, k))
+            greedy_rows_fam = [r for r in fam_rows if r['greedy']]
+            greedy_acc_fam = 0.0
+            if greedy_rows_fam:
+                greedy_acc_fam = sum(r['correct'] for r in greedy_rows_fam)/len(greedy_rows_fam)
+            fmt_fam = sum(r['formatted'] for r in fam_rows)/len(fam_rows)
+            trunc_fam = sum(r['truncated'] for r in fam_rows)/len(fam_rows)
+            mlen_fam = sum(r['length'] for r in fam_rows)/len(fam_rows)
+            fam_out = {f'pass_at_{k}': (sum(pass_at_k_per_id_fam[k])/len(pass_at_k_per_id_fam[k]) if pass_at_k_per_id_fam[k] else 0.0) for k in k_list}
+            fam_out |= {
+                "greedy_accuracy": greedy_acc_fam,
+                "format_rate": fmt_fam,
+                "truncation_rate": trunc_fam,
+                "mean_length": mlen_fam,
+            }
+            rows_by_fam[fam] = fam_out
+        out['by_family'] = rows_by_fam
+        result[ckp] = out
+    return result
 
-    Mỗi dòng có checkpoint, family, id là str khác rỗng, sample_idx
-    int không âm, greedy/formatted/truncated là bool, correct là int 0
-    hoặc 1, length là int không âm. Mỗi cặp checkpoint và id có một họ,
-    ít nhất một mẫu thường và đúng một greedy. Không trùng sample_idx
-    trong cặp. k_list là dãy int dương duy nhất, k ≤ số mẫu thường của
-    mọi cặp. Schema hoặc miền sai gây ValueError. Rows rỗng trả {}.
-    Trả dict checkpoint theo thứ tự tên. Mỗi checkpoint có pass_at_<k>
-    (trung bình đều pass@k của từng id trên mẫu thường), greedy_accuracy
-    (trung bình correct trên greedy), format_rate, truncation_rate và
-    mean_length (trung bình đều trên mọi dòng gồm greedy), và by_family.
-    by_family sắp theo tên họ và dùng các khóa số tương tự trên mỗi họ.
-    Không làm tròn. Ví dụ bốn mẫu thường, hai correct, một greedy đúng
-    có pass_at_1=0.5, pass_at_4=1.0 và greedy_accuracy=1.0.
-    """
-    # Pseudo-code
-    # 1. Kiểm tra schema và miền -> ValueError. rows rỗng -> {}.
-    # 2. Gom rows theo checkpoint. Với mỗi checkpoint (và với mỗi family trong by_family):
-    #        pass_at_k: với mỗi id, n = số mẫu thường (greedy=False), c = số đúng;
-    #                   trung bình pass_at_k(n, c, k) trên các id
-    #        greedy_accuracy: trung bình correct trên các dòng greedy
-    #        format_rate, truncation_rate, mean_length: trung bình trên mọi dòng
-    raise NotImplementedError("TODO CP4: summarize")
+# skipped: no type annotations on summarize return, no coverage for edge serialization or None/extra fields
+# add when: detailed schema constraints or type annotations are desired, or input expands in type
